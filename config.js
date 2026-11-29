@@ -16,10 +16,10 @@ const TIER_RANK = { free: 0, pro: 1, max: 2 };
 //   minRank 2 = Max only
 // Model IDs are overridable by env in case the provider renames them.
 const brandModels = [
-  { id: 'rishiai-fast', label: 'RishiAI Fast', minRank: 0, model: process.env.RISHIAI_FAST_MODEL || 'openai/gpt-oss-20b' },
-  { id: 'rishiai-core', label: 'RishiAI Core', minRank: 0, model: process.env.RISHIAI_CORE_MODEL || 'qwen/qwen3.6-27b' },
-  { id: 'rishiai-pro',  label: 'RishiAI Pro',  minRank: 1, model: process.env.RISHIAI_PRO_MODEL  || 'openai/gpt-oss-120b' },
-  { id: 'rishiai-max',  label: 'RishiAI Max',  minRank: 2, model: process.env.RISHIAI_MAX_MODEL  || 'groq/compound' },
+  { id: 'rishiai-fast', label: 'RishiAI Fast', minRank: 0, model: process.env.RISHIAI_FAST_MODEL || 'claude-haiku-5-5' },
+  { id: 'rishiai-core', label: 'RishiAI Core', minRank: 0, model: process.env.RISHIAI_CORE_MODEL || 'claude-sonnet-5-5' },
+  { id: 'rishiai-pro',  label: 'RishiAI Pro',  minRank: 1, model: process.env.RISHIAI_PRO_MODEL  || 'claude-opus-5-5' },
+  { id: 'rishiai-max',  label: 'RishiAI Max',  minRank: 2, model: process.env.RISHIAI_MAX_MODEL  || 'claude-opus-5-5' },
 ];
 
 function rankOf(tier) { return TIER_RANK[tier] != null ? TIER_RANK[tier] : 0; }
@@ -34,9 +34,11 @@ module.exports = {
   databaseUrl: required('DATABASE_URL'),
 
   ai: {
-    // OpenAI-compatible endpoint. Default is Groq (fast + free tier).
-    baseUrl: (process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, ''),
+    // OpenAI-compatible endpoint. Default is Anthropic (Claude).
+    baseUrl: (process.env.AI_BASE_URL || 'https://api.anthropic.com/v1').replace(/\/$/, ''),
     apiKey: process.env.AI_API_KEY || null,
+    // Only needed for Anthropic keys not scoped to a workspace.
+    workspaceId: process.env.AI_WORKSPACE_ID || null,
     brandModels,
     defaultBrand: 'rishiai-fast', // usable on every plan
 

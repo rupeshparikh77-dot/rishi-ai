@@ -19,17 +19,19 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: AI_API_KEY
-        sync: false   # your free Groq key (gsk_...)
+        sync: false   # your Anthropic key (sk-ant-...)
       - key: AI_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://api.anthropic.com/v1
+      - key: AI_WORKSPACE_ID
+        sync: false   # only if your Anthropic key needs it
       - key: RISHIAI_FAST_MODEL
-        value: openai/gpt-oss-20b
+        value: claude-haiku-5-5
       - key: RISHIAI_CORE_MODEL
-        value: qwen/qwen3.6-27b
+        value: claude-sonnet-5-5
       - key: RISHIAI_PRO_MODEL
-        value: openai/gpt-oss-120b
+        value: claude-opus-5-5
       - key: RISHIAI_MAX_MODEL
-        value: groq/compound
+        value: claude-opus-5-5
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

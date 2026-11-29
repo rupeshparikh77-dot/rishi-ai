@@ -9,8 +9,8 @@ A Claude-style AI chat web app you own and host yourself.
   side-panel with Preview (sandboxed iframe) + Code tabs, copy & download
 - Streaming replies, markdown + code highlighting, multiple conversations,
   model picker, custom instructions, dark mode, live quota display
-- Fast streaming replies via **Groq** (free tier), with branded model names
-  (**RishiAI Fast / RishiAI Pro**) so the underlying model is never exposed
+- Fast streaming replies via **Claude** (Anthropic), with branded model names
+  (**RishiAI Fast / Core / Pro / Max**) so the underlying model is never exposed
 
 Everything below is done through web dashboards — **no terminal required.**
 
@@ -53,27 +53,31 @@ Then you put the code on **GitHub** and deploy on **Render**.
    `postgresql://user:pass@...neon.tech/dbname?sslmode=require`). Keep it for later.
    - Tables are created automatically the first time the server starts — nothing else to do.
 
-### 3. Get a free AI key (Groq)
-RishiAI generates replies through **Groq** — fast responses on a **free tier,
-no credit card**. Groq runs open models (Llama) on its own fast hardware.
-1. Go to **https://console.groq.com/keys** and sign in.
-2. **Create API Key**, copy the `gsk_...` string.
-3. Put it in Render as **`AI_API_KEY`**. Keep `AI_BASE_URL=https://api.groq.com/openai/v1`.
+### 3. Get a Claude (Anthropic) API key
+RishiAI generates replies through **Claude**, via Anthropic's OpenAI-compatible
+endpoint. This is a **paid** API (prepaid credits — a few cents per message at most).
+1. Sign in at **https://platform.claude.com**, add credit under **Billing**.
+2. **API keys → Create Key**, copy the `sk-ant-...` string.
+3. Put it in Render as **`AI_API_KEY`**. Keep `AI_BASE_URL=https://api.anthropic.com/v1`.
+   - If you get a "workspace" auth error, set `AI_WORKSPACE_ID`, or create the
+     key inside a Workspace in the Claude console.
 
 **Branded model names + plan gating:** the picker shows four branded models;
 visitors never see the underlying model IDs. Access depends on the user's plan:
 
 | Branded model | Default real model | Who can use it |
 |---------------|--------------------|----------------|
-| RishiAI Fast  | `openai/gpt-oss-20b`  | Free, Pro, Max |
-| RishiAI Core  | `qwen/qwen3.6-27b`    | Free, Pro, Max |
-| RishiAI Pro   | `openai/gpt-oss-120b` | Pro, Max |
-| RishiAI Max   | `groq/compound`       | Max only |
+| RishiAI Fast  | `claude-haiku-5-5`  | Free, Pro, Max |
+| RishiAI Core  | `claude-sonnet-5-5` | Free, Pro, Max |
+| RishiAI Pro   | `claude-opus-5-5`   | Pro, Max |
+| RishiAI Max   | `claude-opus-5-5`   | Max only |
 
 Each maps to an env var (`RISHIAI_FAST_MODEL`, `RISHIAI_CORE_MODEL`,
-`RISHIAI_PRO_MODEL`, `RISHIAI_MAX_MODEL`). If Groq renames/retires a model, just
-update that env var — see https://console.groq.com/docs/models. Locked models
-appear in the picker with a 🔒 and the plan needed to unlock them.
+`RISHIAI_PRO_MODEL`, `RISHIAI_MAX_MODEL`). Confirm your account has access to each
+model, and update the env var if Anthropic renames one (https://docs.claude.com).
+Max defaults to the same model as Pro — point `RISHIAI_MAX_MODEL` at a different
+model if you want Max to be distinct. Locked models appear in the picker with a 🔒
+and the plan needed to unlock them.
 
 > Cost: Groq's free tier is $0 within generous rate limits. You'd only pay if you
 > exceed them and opt into a paid plan. Any OpenAI-compatible provider also works
