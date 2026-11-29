@@ -68,7 +68,7 @@ app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), asyn
   res.json({ received: true });
 });
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 // ── Sessions stored in Neon ──
 app.use(
@@ -188,6 +188,8 @@ app.get('/api/me', async (req, res) => {
       tier: req.user.tier,
     },
     quota: summary,
+    models: config.ai.publicList(),       // branded names only
+    defaultModel: config.ai.defaultBrand,
     googleEnabled: config.google.enabled,
     stripeEnabled: config.stripe.enabled,
   });
@@ -227,14 +229,18 @@ app.delete('/api/conversations/:id', requireUser, async (req, res, next) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// Chat — the AI runs in the visitor's BROWSER (WebLLM), not here.
-// The server only: checks the tier limit, stores the user's message,
-// returns recent history for context, and later stores the reply.
+// Chat (streaming via Server-Sent Events). The AI provider is called
+// server-side; the browser only ever sees the branded model name.
+// body: { conversationId?, message, model?, systemPrompt? }
 // ─────────────────────────────────────────────────────────────
+const BASE_SYSTEM =
+  'You are RishiAI, a helpful AI assistant. When you produce a complete, ' +
+  'self-contained document, web page, or code file (especially HTML or SVG), ' +
+  'put it in a single fenced code block with a correct language tag (e.g. ```html) ' +
+  'so the interface can render it as a live, previewable artifact. Keep prose outside the code block.';
 
-// Step 1: user sends a message. Enforce quota, save it, return history.
-app.post('/api/chat/user', requireUser, async (req, res, next) => {
-  const { message } = req.body || {};
+app.post('/api/chat', requireUser, async (req, res, next) => {
+  const { message, model, systemPrompt } = req.body || {};
   let { conversationId } = req.body || {};
   if (!message || !message.trim()) return res.status(400).json({ error: 'Empty message' });
 
@@ -242,6 +248,9 @@ app.post('/api/chat/user', requireUser, async (req, res, next) => {
   if (!gate.allowed) {
     return res.status(429).json({ error: gate.reason, resetAt: gate.resetAt, tier: req.user.tier });
   }
+
+  // Map the public brand id (e.g. "rishiai-fast") to the real provider model.
+  const realModel = config.ai.resolve(model);
 
   try {
     if (!conversationId) {
@@ -266,25 +275,76 @@ app.post('/api/chat/user', requireUser, async (req, res, next) => {
         ORDER BY created_at DESC LIMIT 20`,
       [conversationId]
     );
-    res.json({ conversationId, messages: history.rows.reverse() });
-  } catch (e) { next(e); }
-});
+    const ordered = history.rows.reverse();
+    const apiMessages = [{ role: 'system', content: [BASE_SYSTEM, (systemPrompt || '').trim()].filter(Boolean).join('\n\n') }];
+    for (const m of ordered) apiMessages.push({ role: m.role, content: m.content });
 
-// Step 2: browser finished generating. Store the assistant's reply.
-app.post('/api/chat/assistant', requireUser, async (req, res, next) => {
-  const { conversationId, content } = req.body || {};
-  if (!conversationId || typeof content !== 'string' || !content.trim()) {
-    return res.status(400).json({ error: 'Missing conversationId or content' });
-  }
-  try {
-    const own = await db.query('SELECT id FROM conversations WHERE id = $1 AND user_id = $2', [conversationId, req.user.id]);
-    if (!own.rows[0]) return res.status(404).json({ error: 'Conversation not found' });
+    if (!config.ai.apiKey) {
+      return res.status(500).json({ error: 'AI is not configured yet (missing AI_API_KEY).' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders && res.flushHeaders();
+    res.write(`event: meta\ndata: ${JSON.stringify({ conversationId })}\n\n`);
+
+    const upstream = await fetch(`${config.ai.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.ai.apiKey}`,
+      },
+      body: JSON.stringify({ model: realModel, messages: apiMessages, stream: true }),
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      const errText = await upstream.text().catch(() => '');
+      console.error('[ai] upstream error', upstream.status, errText);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error. Check the API key or model names.' })}\n\n`);
+      return res.end();
+    }
+
+    let full = '';
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const data = trimmed.slice(5).trim();
+        if (data === '[DONE]') continue;
+        try {
+          const json = JSON.parse(data);
+          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (delta) {
+            full += delta;
+            res.write(`event: delta\ndata: ${JSON.stringify({ text: delta })}\n\n`);
+          }
+        } catch (_) { /* ignore keep-alive / partial */ }
+      }
+    }
+
     await db.query('INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)', [
-      conversationId, 'assistant', content,
+      conversationId, 'assistant', full,
     ]);
     await db.query('UPDATE conversations SET updated_at = NOW() WHERE id = $1', [conversationId]);
-    res.json({ ok: true });
-  } catch (e) { next(e); }
+
+    res.write(`event: done\ndata: ${JSON.stringify({ conversationId })}\n\n`);
+    res.end();
+  } catch (e) {
+    console.error('[chat] error', e);
+    if (!res.headersSent) return next(e);
+    res.write(`event: error\ndata: ${JSON.stringify({ error: 'Server error during generation.' })}\n\n`);
+    res.end();
+  }
 });
 
 // ─────────────────────────────────────────────────────────────

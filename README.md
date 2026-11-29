@@ -9,8 +9,8 @@ A Claude-style AI chat web app you own and host yourself.
   side-panel with Preview (sandboxed iframe) + Code tabs, copy & download
 - Streaming replies, markdown + code highlighting, multiple conversations,
   model picker, custom instructions, dark mode, live quota display
-- **The AI runs in the visitor's browser** (WebLLM / WebGPU) — no API key,
-  no provider, no AI cost. Nothing external does the thinking.
+- Fast streaming replies via **Groq** (free tier), with branded model names
+  (**RishiAI Fast / RishiAI Pro**) so the underlying model is never exposed
 
 Everything below is done through web dashboards — **no terminal required.**
 
@@ -53,18 +53,22 @@ Then you put the code on **GitHub** and deploy on **Render**.
    `postgresql://user:pass@...neon.tech/dbname?sslmode=require`). Keep it for later.
    - Tables are created automatically the first time the server starts — nothing else to do.
 
-### 3. The AI — nothing to set up
-RishiAI runs the language model **in the visitor's own browser** using WebLLM
-(WebGPU). There is **no API key, no provider, and no AI cost.** The first time
-someone chats, their browser downloads a small open model (≈1–2 GB, cached after
-that) and runs it on their own device.
+### 3. Get a free AI key (Groq)
+RishiAI generates replies through **Groq** — fast responses on a **free tier,
+no credit card**. Groq runs open models (Llama) on its own fast hardware.
+1. Go to **https://console.groq.com/keys** and sign in.
+2. **Create API Key**, copy the `gsk_...` string.
+3. Put it in Render as **`AI_API_KEY`**. Keep `AI_BASE_URL=https://api.groq.com/openai/v1`.
 
-Requirements for the chatter: a modern desktop/laptop browser with WebGPU
-(recent Chrome or Edge). The model picker in the app offers a few sizes
-(Llama 3.2 1B/3B, Qwen 2.5). Smaller = faster; larger = smarter.
+**Branded model names:** the picker shows **RishiAI Fast** and **RishiAI Pro** —
+visitors never see the underlying model. Those map to `RISHIAI_FAST_MODEL` and
+`RISHIAI_PRO_MODEL` (default `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`).
+If Groq renames a model, just update those two env vars — see
+https://console.groq.com/docs/models.
 
-> Trade-off vs. a cloud model: in-browser models are smaller, so answers are
-> simpler and slower than Claude/GPT. The upside is zero cost and no third party.
+> Cost: Groq's free tier is $0 within generous rate limits. You'd only pay if you
+> exceed them and opt into a paid plan. Any OpenAI-compatible provider also works
+> (OpenAI, OpenRouter, etc.) by changing `AI_BASE_URL` and the model IDs.
 
 ### 4. Google sign-in
 1. Go to console.cloud.google.com → **APIs & Services → Credentials**.
