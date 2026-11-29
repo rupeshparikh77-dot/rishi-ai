@@ -16,6 +16,10 @@ services:
         sync: false   # set to your https://<name>.onrender.com URL
       - key: SESSION_SECRET
         generateValue: true
+      - key: ADMIN_EMAILS
+        value: rupeshparikh77@gmail.com,rishi.parikh17@gmail.com
+      - key: FREE_MAX_EMAILS
+        value: rupeshparikh77@gmail.com,rishi.parikh17@gmail.com
       - key: DATABASE_URL
         sync: false
       - key: AI_API_KEY

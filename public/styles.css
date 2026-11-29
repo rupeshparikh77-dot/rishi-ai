@@ -122,6 +122,13 @@ body {
 .modal-card .sub { color: var(--text-dim); margin: 0 0 14px; font-size: 14px; }
 .modal-card textarea { width: 100%; border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg-elev); color: var(--text); font-family: inherit; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.admin-users { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.admin-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
+.admin-row .au-info { flex: 1; min-width: 0; }
+.admin-row .au-info b { font-size: 13px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-row .au-info small { color: var(--text-dim); font-size: 11px; }
+.admin-row select { background: var(--bg-elev); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; font-size: 13px; }
+.admin-row .au-tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--accent); }
 .plans { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
 .plan { border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .plan h4 { margin: 0; }

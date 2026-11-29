@@ -89,6 +89,18 @@ app.use(
 app.use(passport.initialize());
 app.use(passport.session());
 
+// Comped accounts (e.g. the owners) always get Max, for free.
+app.use(async (req, res, next) => {
+  try {
+    const u = req.user;
+    if (u && !u.is_guest && u.email && config.isFreeMax(u.email) && u.tier !== 'max') {
+      await db.query('UPDATE users SET tier = $1 WHERE id = $2', ['max', u.id]);
+      u.tier = 'max';
+    }
+  } catch (_) { /* non-fatal */ }
+  next();
+});
+
 passport.serializeUser((user, done) => done(null, user.id));
 passport.deserializeUser(async (id, done) => {
   try {
@@ -145,6 +157,11 @@ function requireUser(req, res, next) {
   res.status(401).json({ error: 'Not signed in' });
 }
 
+function requireAdmin(req, res, next) {
+  if (req.user && !req.user.is_guest && config.isAdmin(req.user.email)) return next();
+  res.status(403).json({ error: 'Admins only' });
+}
+
 app.post('/api/auth/guest', async (req, res, next) => {
   try {
     const { rows } = await db.query(
@@ -186,6 +203,7 @@ app.get('/api/me', async (req, res) => {
       avatarUrl: req.user.avatar_url,
       isGuest: req.user.is_guest,
       tier: req.user.tier,
+      isAdmin: config.isAdmin(req.user.email),
     },
     quota: summary,
     models: config.ai.publicList(req.user.tier),  // branded names + lock state
@@ -363,6 +381,38 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     res.write(`event: error\ndata: ${JSON.stringify({ error: 'Server error during generation.' })}\n\n`);
     res.end();
   }
+});
+
+// ─────────────────────────────────────────────────────────────
+// Admin — manage users' plans (admins only)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/admin/users', requireAdmin, async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT id, email, name, tier, is_guest, created_at FROM users ORDER BY created_at DESC LIMIT 500`
+    );
+    const out = rows.map((u) => ({
+      ...u,
+      isAdmin: config.isAdmin(u.email),
+      locked: config.isFreeMax(u.email), // permanent Max, can't be demoted here
+    }));
+    res.json(out);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/set-tier', requireAdmin, async (req, res, next) => {
+  const { userId, tier } = req.body || {};
+  if (!['free', 'pro', 'max'].includes(tier)) return res.status(400).json({ error: 'Invalid tier' });
+  if (!userId) return res.status(400).json({ error: 'Missing userId' });
+  try {
+    const { rows } = await db.query('SELECT email FROM users WHERE id = $1', [userId]);
+    if (!rows[0]) return res.status(404).json({ error: 'User not found' });
+    if (config.isFreeMax(rows[0].email) && tier !== 'max') {
+      return res.status(400).json({ error: 'That account is a permanent Max account and can’t be downgraded.' });
+    }
+    await db.query('UPDATE users SET tier = $1 WHERE id = $2', [tier, userId]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
 });
 
 // ─────────────────────────────────────────────────────────────

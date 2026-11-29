@@ -6,6 +6,10 @@ function required(name) {
   return v;
 }
 
+function parseEmails(v, def) {
+  return (v || def).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
 // Subscription plans ranked low→high.
 const TIER_RANK = { free: 0, pro: 1, max: 2 };
 
@@ -32,6 +36,12 @@ module.exports = {
   sessionSecret: process.env.SESSION_SECRET || 'dev-insecure-secret-change-me',
 
   databaseUrl: required('DATABASE_URL'),
+
+  // Admins can change anyone's plan. Comped emails always get Max for free.
+  admins: parseEmails(process.env.ADMIN_EMAILS, 'rupeshparikh77@gmail.com,rishi.parikh17@gmail.com'),
+  freeMaxEmails: parseEmails(process.env.FREE_MAX_EMAILS, 'rupeshparikh77@gmail.com,rishi.parikh17@gmail.com'),
+  isAdmin(email) { return !!email && this.admins.includes(String(email).toLowerCase()); },
+  isFreeMax(email) { return !!email && this.freeMaxEmails.includes(String(email).toLowerCase()); },
 
   ai: {
     // OpenAI-compatible endpoint. Default is Anthropic (Claude).

@@ -33,6 +33,7 @@
         <div class="plan-badge" id="plan-badge">Free</div>
         <div class="quota" id="quota"></div>
         <button id="btn-upgrade" class="btn btn-upgrade">Upgrade</button>
+        <button id="btn-admin" class="btn btn-ghost hidden" style="font-size:13px;padding:8px;">Admin</button>
         <div class="user-row">
           <span id="user-name" class="user-name"></span>
           <button id="btn-theme" class="icon-btn" title="Toggle theme">◐</button>
@@ -123,6 +124,18 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="btn-portal">Manage subscription</button>
         <button class="btn btn-ghost" id="upgrade-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin modal -->
+  <div id="admin-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Admin · manage plans</h3>
+      <p class="sub">Change anyone's plan. Grant free Max by setting a user to Max.</p>
+      <div id="admin-users" class="admin-users"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="admin-close">Close</button>
       </div>
     </div>
   </div>

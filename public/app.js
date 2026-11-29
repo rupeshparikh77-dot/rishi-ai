@@ -62,6 +62,7 @@ async function boot() {
 
   $('user-name').textContent = me.name + (me.email ? ` · ${me.email}` : '');
   renderQuota(data.quota);
+  if (me.isAdmin) $('btn-admin').classList.remove('hidden');
   await loadConversations();
 }
 
@@ -423,6 +424,49 @@ $('btn-portal').onclick = async () => {
   if (data.url) window.location.href = data.url;
   else alert(data.error || 'No subscription to manage.');
 };
+
+// ── Admin modal ──
+$('btn-admin').onclick = () => { $('admin-modal').classList.remove('hidden'); loadAdminUsers(); };
+$('admin-close').onclick = () => $('admin-modal').classList.add('hidden');
+
+async function loadAdminUsers() {
+  const host = $('admin-users');
+  host.innerHTML = 'Loading…';
+  const res = await fetch('/api/admin/users');
+  if (!res.ok) { host.textContent = 'Not authorized.'; return; }
+  const users = await res.json();
+  host.innerHTML = '';
+  users.forEach((u) => {
+    const row = document.createElement('div');
+    row.className = 'admin-row';
+    const name = u.is_guest ? 'Guest' : (u.name || u.email || ('User ' + u.id));
+    const tags = [u.isAdmin ? 'admin' : '', u.locked ? 'permanent max' : ''].filter(Boolean).join(' · ');
+    row.innerHTML =
+      `<div class="au-info"><b>${escapeHtml(name)}</b>` +
+      `<small>${escapeHtml(u.email || (u.is_guest ? 'guest account' : '—'))}${tags ? ' · ' : ''}<span class="au-tag">${escapeHtml(tags)}</span></small></div>`;
+    const sel = document.createElement('select');
+    ['free', 'pro', 'max'].forEach((t) => {
+      const o = document.createElement('option');
+      o.value = t; o.textContent = t.toUpperCase();
+      if (t === u.tier) o.selected = true;
+      sel.appendChild(o);
+    });
+    if (u.locked) sel.disabled = true; // permanent Max accounts can't be changed here
+    sel.onchange = async () => {
+      sel.disabled = true;
+      const r = await fetch('/api/admin/set-tier', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: u.id, tier: sel.value }),
+      });
+      const d = await r.json().catch(() => ({}));
+      sel.disabled = false;
+      if (!r.ok) { alert(d.error || 'Could not update.'); loadAdminUsers(); }
+    };
+    row.appendChild(sel);
+    host.appendChild(row);
+  });
+  if (users.length === 0) host.textContent = 'No users yet.';
+}
 
 // ── Mobile sidebar ──
 $('btn-menu').onclick = () => $('sidebar').classList.toggle('open');

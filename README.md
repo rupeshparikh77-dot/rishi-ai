@@ -128,6 +128,13 @@ Done. Subscriptions will now upgrade/downgrade users automatically.
 
 ---
 
+## Admins & free Max accounts
+- `ADMIN_EMAILS` — these users see an **Admin** button (sidebar) that opens a panel
+  to change any user's plan (Free / Pro / Max), including granting free Max to others.
+- `FREE_MAX_EMAILS` — these emails always get the **Max** plan for free, applied on
+  sign-in. They can't be downgraded from the Admin panel (permanent comps).
+- Both default to the two owner accounts. Edit the env vars to add or remove people.
+
 ## How it works (quick map)
 
 | File | Purpose |
