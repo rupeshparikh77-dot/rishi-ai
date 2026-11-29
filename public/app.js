@@ -270,7 +270,7 @@ $('composer').onsubmit = async (e) => {
   $('banner').classList.add('hidden');
 
   const assistantBody = addMessage('assistant', '');
-  assistantBody.classList.add('cursor-blink');
+  assistantBody.innerHTML = '<span class="thinking"><span></span><span></span><span></span></span>';
   let full = '';
 
   toggleSending(true);
@@ -330,8 +330,9 @@ $('composer').onsubmit = async (e) => {
     await loadConversations();
     await refreshQuota();
   } catch (err) {
-    if (err.name === 'AbortError') { assistantBody.classList.remove('cursor-blink'); }
-    else { assistantBody.textContent = 'Connection error.'; }
+    if (err.name === 'AbortError') {
+      if (!full) assistantBody.closest('.msg').remove(); // stopped before any text
+    } else { assistantBody.textContent = 'Connection error.'; }
   } finally {
     toggleSending(false);
     abortController = null;
