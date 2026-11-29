@@ -31,7 +31,7 @@ services:
       - key: RISHIAI_PRO_MODEL
         value: claude-opus-5-5
       - key: RISHIAI_MAX_MODEL
-        value: claude-opus-5-5
+        value: claude-fable-5-2
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

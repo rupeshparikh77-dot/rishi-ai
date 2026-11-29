@@ -70,13 +70,13 @@ visitors never see the underlying model IDs. Access depends on the user's plan:
 | RishiAI Fast  | `claude-haiku-5-5`  | Free, Pro, Max |
 | RishiAI Core  | `claude-sonnet-5-5` | Free, Pro, Max |
 | RishiAI Pro   | `claude-opus-5-5`   | Pro, Max |
-| RishiAI Max   | `claude-opus-5-5`   | Max only |
+| RishiAI Max   | `claude-fable-5-2`  | Max only |
 
 Each maps to an env var (`RISHIAI_FAST_MODEL`, `RISHIAI_CORE_MODEL`,
 `RISHIAI_PRO_MODEL`, `RISHIAI_MAX_MODEL`). Confirm your account has access to each
 model, and update the env var if Anthropic renames one (https://docs.claude.com).
-Max defaults to the same model as Pro — point `RISHIAI_MAX_MODEL` at a different
-model if you want Max to be distinct. Locked models appear in the picker with a 🔒
+Fable (Max tier) has built-in safeguards that route some sensitive queries to a
+fallback model — expected behaviour. Locked models appear in the picker with a 🔒
 and the plan needed to unlock them.
 
 > Cost: Groq's free tier is $0 within generous rate limits. You'd only pay if you

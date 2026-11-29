@@ -19,7 +19,7 @@ const brandModels = [
   { id: 'rishiai-fast', label: 'RishiAI Fast', minRank: 0, model: process.env.RISHIAI_FAST_MODEL || 'claude-haiku-5-5' },
   { id: 'rishiai-core', label: 'RishiAI Core', minRank: 0, model: process.env.RISHIAI_CORE_MODEL || 'claude-sonnet-5-5' },
   { id: 'rishiai-pro',  label: 'RishiAI Pro',  minRank: 1, model: process.env.RISHIAI_PRO_MODEL  || 'claude-opus-5-5' },
-  { id: 'rishiai-max',  label: 'RishiAI Max',  minRank: 2, model: process.env.RISHIAI_MAX_MODEL  || 'claude-opus-5-5' },
+  { id: 'rishiai-max',  label: 'RishiAI Max',  minRank: 2, model: process.env.RISHIAI_MAX_MODEL  || 'claude-fable-5-2' },
 ];
 
 function rankOf(tier) { return TIER_RANK[tier] != null ? TIER_RANK[tier] : 0; }
