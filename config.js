@@ -39,6 +39,9 @@ module.exports = {
     apiKey: process.env.AI_API_KEY || null,
     // Only needed for Anthropic keys not scoped to a workspace.
     workspaceId: process.env.AI_WORKSPACE_ID || null,
+    // Set to low | medium | high to ask the model to "think" and stream its
+    // reasoning. Leave blank to disable. Only works on models that support it.
+    reasoningEffort: process.env.AI_REASONING_EFFORT || null,
     brandModels,
     defaultBrand: 'rishiai-fast', // usable on every plan
 

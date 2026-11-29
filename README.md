@@ -79,6 +79,11 @@ Fable (Max tier) has built-in safeguards that route some sensitive queries to a
 fallback model — expected behaviour. Locked models appear in the picker with a 🔒
 and the plan needed to unlock them.
 
+**Showing the model's reasoning:** set `AI_REASONING_EFFORT` to `low`, `medium`,
+or `high` to display a live, collapsible **Thinking** panel above each answer
+(blank = off). The reasoning only appears for models that actually stream it;
+if a model doesn't, the panel simply stays hidden and you just get the answer.
+
 > Cost: Groq's free tier is $0 within generous rate limits. You'd only pay if you
 > exceed them and opt into a paid plan. Any OpenAI-compatible provider also works
 > (OpenAI, OpenRouter, etc.) by changing `AI_BASE_URL` and the model IDs.

@@ -93,6 +93,14 @@ body {
 .thinking span:nth-child(2) { animation-delay: 0.18s; }
 .thinking span:nth-child(3) { animation-delay: 0.36s; }
 @keyframes tpulse { 0%, 80%, 100% { transform: scale(0.5); opacity: 0.35; } 40% { transform: scale(1); opacity: 1; } }
+/* Reasoning ("Thinking") panel */
+.reasoning { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; background: var(--bg-elev); overflow: hidden; }
+.reasoning-head { width: 100%; text-align: left; background: transparent; border: none; color: var(--text-dim); padding: 8px 12px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.reasoning-head:hover { color: var(--text); }
+.reasoning-content { padding: 0 12px 10px; font-size: 13px; line-height: 1.5; color: var(--text-dim); white-space: pre-wrap; max-height: 280px; overflow-y: auto; }
+.reasoning.collapsed .reasoning-content { display: none; }
+.reasoning .chev { transition: transform 0.2s; }
+.reasoning.collapsed .chev { transform: rotate(-90deg); }
 
 /* ── Composer ── */
 .composer-wrap { padding: 0 16px 10px; }

@@ -269,9 +269,30 @@ $('composer').onsubmit = async (e) => {
   input.style.height = 'auto';
   $('banner').classList.add('hidden');
 
-  const assistantBody = addMessage('assistant', '');
-  assistantBody.innerHTML = '<span class="thinking"><span></span><span></span><span></span></span>';
+  // Build the assistant bubble: a (hidden) reasoning panel + the answer area.
+  const emptyState = $('messages').querySelector('.empty-state');
+  if (emptyState) emptyState.remove();
+  const wrap = document.createElement('div');
+  wrap.className = 'msg assistant';
+  wrap.innerHTML =
+    '<div class="role">AI</div>' +
+    '<div class="body">' +
+      '<div class="reasoning hidden collapsed">' +
+        '<button type="button" class="reasoning-head">💭 Thinking<span class="chev">▾</span></button>' +
+        '<div class="reasoning-content"></div>' +
+      '</div>' +
+      '<div class="answer"><span class="thinking"><span></span><span></span><span></span></span></div>' +
+    '</div>';
+  $('messages').appendChild(wrap);
+  const reasoningEl = wrap.querySelector('.reasoning');
+  const reasoningContent = wrap.querySelector('.reasoning-content');
+  const answerEl = wrap.querySelector('.answer');
+  reasoningEl.querySelector('.reasoning-head').onclick = () => reasoningEl.classList.toggle('collapsed');
+  scrollDown();
+
   let full = '';
+  let reasoningText = '';
+  let answerStarted = false;
 
   toggleSending(true);
   abortController = new AbortController();
@@ -286,7 +307,7 @@ $('composer').onsubmit = async (e) => {
 
     if (res.status === 429 || res.status === 403) {
       const err = await res.json();
-      assistantBody.closest('.msg').remove();
+      wrap.remove();
       showBanner(err.error || 'Not available on your plan.');
       await refreshQuota();
       return;
@@ -294,8 +315,7 @@ $('composer').onsubmit = async (e) => {
     if (!res.ok || !res.body) {
       let msg = 'Error contacting server.';
       try { const j = await res.json(); if (j.error) msg = j.error; } catch (_) {}
-      assistantBody.innerHTML = renderMarkdown('⚠️ ' + msg);
-      assistantBody.classList.remove('cursor-blink');
+      answerEl.innerHTML = renderMarkdown('⚠️ ' + msg);
       return;
     }
 
@@ -314,25 +334,45 @@ $('composer').onsubmit = async (e) => {
         const dataLine = (lines.find((l) => l.startsWith('data:')) || '').slice(5).trim();
         if (!dataLine) continue;
         const payload = JSON.parse(dataLine);
-        if (event === 'meta') { currentConversationId = payload.conversationId; }
-        else if (event === 'delta') {
-          full += payload.text;
-          assistantBody.classList.remove('cursor-blink');
-          assistantBody.innerHTML = renderMarkdown(full);
+        if (event === 'meta') {
+          currentConversationId = payload.conversationId;
+        } else if (event === 'reasoning') {
+          reasoningText += payload.text;
+          reasoningEl.classList.remove('hidden', 'collapsed'); // show + expand while thinking
+          reasoningContent.textContent = reasoningText;
           scrollDown();
-        } else if (event === 'error') { assistantBody.innerHTML = renderMarkdown('⚠️ ' + payload.error); }
+        } else if (event === 'delta') {
+          if (!answerStarted) {
+            answerStarted = true;
+            answerEl.innerHTML = '';
+            if (reasoningText) reasoningEl.classList.add('collapsed'); // fold thinking once answering
+          }
+          full += payload.text;
+          answerEl.innerHTML = renderMarkdown(full);
+          scrollDown();
+        } else if (event === 'error') {
+          answerEl.innerHTML = renderMarkdown('⚠️ ' + payload.error);
+        }
       }
     }
-    assistantBody.classList.remove('cursor-blink');
-    assistantBody.innerHTML = renderMarkdown(full);
-    processArtifacts(assistantBody);
-    addCopyButton(assistantBody.closest('.msg'), () => full);
+
+    answerEl.innerHTML = full ? renderMarkdown(full) : '';
+    processArtifacts(answerEl);
+    if (full) {
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions';
+      const copy = document.createElement('button');
+      copy.textContent = 'Copy';
+      copy.onclick = () => { navigator.clipboard.writeText(full); copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1200); };
+      actions.appendChild(copy);
+      answerEl.appendChild(actions);
+    }
     await loadConversations();
     await refreshQuota();
   } catch (err) {
     if (err.name === 'AbortError') {
-      if (!full) assistantBody.closest('.msg').remove(); // stopped before any text
-    } else { assistantBody.textContent = 'Connection error.'; }
+      if (!full) wrap.remove(); // stopped before any text
+    } else { answerEl.textContent = 'Connection error.'; }
   } finally {
     toggleSending(false);
     abortController = null;

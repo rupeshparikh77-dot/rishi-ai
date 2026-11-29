@@ -300,10 +300,13 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     // Anthropic requires this header when the key isn't scoped to a workspace.
     if (config.ai.workspaceId) aiHeaders['anthropic-workspace-id'] = config.ai.workspaceId;
 
+    const requestBody = { model: realModel, messages: apiMessages, stream: true };
+    if (config.ai.reasoningEffort) requestBody.reasoning_effort = config.ai.reasoningEffort;
+
     const upstream = await fetch(`${config.ai.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: aiHeaders,
-      body: JSON.stringify({ model: realModel, messages: apiMessages, stream: true }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!upstream.ok || !upstream.body) {
@@ -331,10 +334,17 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
         if (data === '[DONE]') continue;
         try {
           const json = JSON.parse(data);
-          const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          const delta = json.choices && json.choices[0] && json.choices[0].delta;
           if (delta) {
-            full += delta;
-            res.write(`event: delta\ndata: ${JSON.stringify({ text: delta })}\n\n`);
+            // Reasoning/thinking tokens, if the provider streams them.
+            const reasoning = delta.reasoning_content || delta.reasoning;
+            if (reasoning) {
+              res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`);
+            }
+            if (delta.content) {
+              full += delta.content;
+              res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`);
+            }
           }
         } catch (_) { /* ignore keep-alive / partial */ }
       }
