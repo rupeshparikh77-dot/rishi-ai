@@ -23,9 +23,13 @@ services:
       - key: AI_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: RISHIAI_FAST_MODEL
-        value: llama-3.1-8b-instant
+        value: openai/gpt-oss-20b
+      - key: RISHIAI_CORE_MODEL
+        value: qwen/qwen3.6-27b
       - key: RISHIAI_PRO_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b
+      - key: RISHIAI_MAX_MODEL
+        value: groq/compound
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

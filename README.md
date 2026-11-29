@@ -60,11 +60,20 @@ no credit card**. Groq runs open models (Llama) on its own fast hardware.
 2. **Create API Key**, copy the `gsk_...` string.
 3. Put it in Render as **`AI_API_KEY`**. Keep `AI_BASE_URL=https://api.groq.com/openai/v1`.
 
-**Branded model names:** the picker shows **RishiAI Fast** and **RishiAI Pro** —
-visitors never see the underlying model. Those map to `RISHIAI_FAST_MODEL` and
-`RISHIAI_PRO_MODEL` (default `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`).
-If Groq renames a model, just update those two env vars — see
-https://console.groq.com/docs/models.
+**Branded model names + plan gating:** the picker shows four branded models;
+visitors never see the underlying model IDs. Access depends on the user's plan:
+
+| Branded model | Default real model | Who can use it |
+|---------------|--------------------|----------------|
+| RishiAI Fast  | `openai/gpt-oss-20b`  | Free, Pro, Max |
+| RishiAI Core  | `qwen/qwen3.6-27b`    | Free, Pro, Max |
+| RishiAI Pro   | `openai/gpt-oss-120b` | Pro, Max |
+| RishiAI Max   | `groq/compound`       | Max only |
+
+Each maps to an env var (`RISHIAI_FAST_MODEL`, `RISHIAI_CORE_MODEL`,
+`RISHIAI_PRO_MODEL`, `RISHIAI_MAX_MODEL`). If Groq renames/retires a model, just
+update that env var — see https://console.groq.com/docs/models. Locked models
+appear in the picker with a 🔒 and the plan needed to unlock them.
 
 > Cost: Groq's free tier is $0 within generous rate limits. You'd only pay if you
 > exceed them and opt into a paid plan. Any OpenAI-compatible provider also works

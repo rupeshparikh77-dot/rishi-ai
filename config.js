@@ -6,13 +6,24 @@ function required(name) {
   return v;
 }
 
+// Subscription plans ranked low→high.
+const TIER_RANK = { free: 0, pro: 1, max: 2 };
+
 // Public, branded model names shown in the UI. Each maps to a real model ID
-// that is only ever used server-side — visitors never see the underlying name.
+// (only ever used server-side) and a minimum plan rank needed to use it:
+//   minRank 0 = Free, Pro, Max     (everyone)
+//   minRank 1 = Pro, Max
+//   minRank 2 = Max only
 // Model IDs are overridable by env in case the provider renames them.
 const brandModels = [
-  { id: 'rishiai-fast', label: 'RishiAI Fast', model: process.env.RISHIAI_FAST_MODEL || 'llama-3.1-8b-instant' },
-  { id: 'rishiai-pro', label: 'RishiAI Pro', model: process.env.RISHIAI_PRO_MODEL || 'llama-3.3-70b-versatile' },
+  { id: 'rishiai-fast', label: 'RishiAI Fast', minRank: 0, model: process.env.RISHIAI_FAST_MODEL || 'openai/gpt-oss-20b' },
+  { id: 'rishiai-core', label: 'RishiAI Core', minRank: 0, model: process.env.RISHIAI_CORE_MODEL || 'qwen/qwen3.6-27b' },
+  { id: 'rishiai-pro',  label: 'RishiAI Pro',  minRank: 1, model: process.env.RISHIAI_PRO_MODEL  || 'openai/gpt-oss-120b' },
+  { id: 'rishiai-max',  label: 'RishiAI Max',  minRank: 2, model: process.env.RISHIAI_MAX_MODEL  || 'groq/compound' },
 ];
+
+function rankOf(tier) { return TIER_RANK[tier] != null ? TIER_RANK[tier] : 0; }
+function tierLabel(rank) { return rank === 2 ? 'Max' : rank === 1 ? 'Pro' : 'Free'; }
 
 module.exports = {
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -27,15 +38,30 @@ module.exports = {
     baseUrl: (process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, ''),
     apiKey: process.env.AI_API_KEY || null,
     brandModels,
-    defaultBrand: brandModels[0].id,
-    // Resolve a public brand id (e.g. "rishiai-fast") to the real model ID.
+    defaultBrand: 'rishiai-fast', // usable on every plan
+
+    // Resolve a public brand id to the real provider model ID.
     resolve(brandId) {
       const found = brandModels.find((m) => m.id === brandId);
       return (found || brandModels[0]).model;
     },
-    // What the UI is allowed to see: id + label only, never the real model.
-    publicList() {
-      return brandModels.map((m) => ({ id: m.id, label: m.label }));
+
+    // Can a user on `tier` use this branded model?
+    canUse(brandId, tier) {
+      const m = brandModels.find((x) => x.id === brandId) || brandModels[0];
+      return rankOf(tier) >= m.minRank;
+    },
+
+    // What the UI sees: id, label, whether it's locked for this user, and the
+    // plan needed to unlock it. Never exposes the real model ID.
+    publicList(tier) {
+      const r = rankOf(tier);
+      return brandModels.map((m) => ({
+        id: m.id,
+        label: m.label,
+        locked: r < m.minRank,
+        requiresTier: tierLabel(m.minRank),
+      }));
     },
   },
 

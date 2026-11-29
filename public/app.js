@@ -52,8 +52,10 @@ async function boot() {
   sel.innerHTML = '';
   (data.models || []).forEach((m) => {
     const opt = document.createElement('option');
-    opt.value = m.id; opt.textContent = m.label;
-    if (m.id === currentModel) opt.selected = true;
+    opt.value = m.id;
+    opt.textContent = m.locked ? `${m.label} 🔒 ${m.requiresTier}` : m.label;
+    if (m.locked) opt.disabled = true;
+    if (m.id === currentModel && !m.locked) opt.selected = true;
     sel.appendChild(opt);
   });
   sel.onchange = () => { currentModel = sel.value; };
@@ -282,10 +284,10 @@ $('composer').onsubmit = async (e) => {
       signal: abortController.signal,
     });
 
-    if (res.status === 429) {
+    if (res.status === 429 || res.status === 403) {
       const err = await res.json();
       assistantBody.closest('.msg').remove();
-      showBanner(err.error || 'Limit reached.');
+      showBanner(err.error || 'Not available on your plan.');
       await refreshQuota();
       return;
     }

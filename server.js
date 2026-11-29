@@ -188,7 +188,7 @@ app.get('/api/me', async (req, res) => {
       tier: req.user.tier,
     },
     quota: summary,
-    models: config.ai.publicList(),       // branded names only
+    models: config.ai.publicList(req.user.tier),  // branded names + lock state
     defaultModel: config.ai.defaultBrand,
     googleEnabled: config.google.enabled,
     stripeEnabled: config.stripe.enabled,
@@ -249,6 +249,10 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     return res.status(429).json({ error: gate.reason, resetAt: gate.resetAt, tier: req.user.tier });
   }
 
+  // Enforce plan access: e.g. RishiAI Max is Max-plan only.
+  if (!config.ai.canUse(model, req.user.tier)) {
+    return res.status(403).json({ error: 'That model isn’t available on your current plan. Upgrade to use it.' });
+  }
   // Map the public brand id (e.g. "rishiai-fast") to the real provider model.
   const realModel = config.ai.resolve(model);
 
