@@ -135,7 +135,8 @@ body {
 .tool-chip.done { color: var(--accent); border-color: var(--accent); }
 
 /* Connectors & plugins */
-.conn-list { display: flex; flex-direction: column; gap: 8px; }
+.conn-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elev); color: var(--text); font-family: inherit; font-size: 14px; }
+.conn-list { display: flex; flex-direction: column; gap: 8px; max-height: 44vh; overflow-y: auto; }
 .conn-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .conn-info { flex: 1; font-size: 14px; }
 .conn-ok { font-size: 12px; color: var(--accent); }

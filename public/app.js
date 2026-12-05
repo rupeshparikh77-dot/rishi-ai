@@ -512,12 +512,19 @@ async function loadAdminUsers() {
 // ── Connectors & plugins modal ──
 $('btn-connectors').onclick = () => { renderConnectors(); renderPlugins(); $('connectors-modal').classList.remove('hidden'); };
 $('connectors-close').onclick = () => $('connectors-modal').classList.add('hidden');
+$('conn-search').oninput = renderConnectors;
 
 function renderConnectors() {
   const host = $('connectors-list');
   host.innerHTML = '';
   if (!myConnectors.length) { host.innerHTML = '<p class="sub">No account connectors are configured on this server.</p>'; return; }
-  myConnectors.forEach((c) => {
+  const q = ($('conn-search').value || '').trim().toLowerCase();
+  // Configured/connected first, then alphabetical; filtered by search.
+  const items = myConnectors
+    .filter((c) => !q || c.label.toLowerCase().includes(q))
+    .sort((a, b) => (Number(b.connected) - Number(a.connected)) || (Number(b.available) - Number(a.available)) || a.label.localeCompare(b.label));
+  if (!items.length) { host.innerHTML = '<p class="sub">No matches.</p>'; return; }
+  items.forEach((c) => {
     const row = document.createElement('div');
     row.className = 'conn-row';
     const status = !c.available ? '<span class="conn-muted">Not set up on server</span>'

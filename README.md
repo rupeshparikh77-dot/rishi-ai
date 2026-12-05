@@ -145,17 +145,29 @@ RishiAI can use tools while answering. Open **Connectors & plugins** in the side
   private repos once they connect GitHub (below).
 - **Stripe** — read-only summary of the signed-in user's *own* connected Stripe account.
 
-**Per-user connectors (each user links their OWN account):**
-- **GitHub:** create an OAuth app at github.com/settings/developers, callback
-  `{APP_URL}/api/connectors/github/callback`; put the client id/secret in
-  `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET`.
-- **Stripe:** enable Stripe Connect, callback
-  `{APP_URL}/api/connectors/stripe/callback`; put the Connect client id (`ca_...`)
-  in `STRIPE_CONNECT_CLIENT_ID` (it reuses your `STRIPE_SECRET_KEY` to exchange).
+**Per-user connectors — a directory of 100 providers.** Each user links their OWN
+account from the Connectors panel (searchable). A connector only becomes available
+once you register an OAuth app for it and set its credentials. The convention:
+
+```
+CONN_<ID>_CLIENT_ID       e.g. CONN_GITHUB_CLIENT_ID
+CONN_<ID>_CLIENT_SECRET   e.g. CONN_SLACK_CLIENT_SECRET
+CONN_<ID>_DOMAIN          only for tenant-based ones (shopify, okta, zendesk…)
+```
+
+The callback URL to register with each provider is
+`{APP_URL}/api/connectors/<id>/callback`. (GitHub, Stripe and Google also accept
+their existing env names — `GITHUB_OAUTH_CLIENT_ID`, `STRIPE_CONNECT_CLIENT_ID` +
+`STRIPE_SECRET_KEY`, `GOOGLE_CLIENT_ID`/`SECRET` — so those work with no new vars.)
 
 Tokens are stored per-user in the `connectors` table and are never shared between
-users. A user connects/disconnects from the Connectors panel; the model only ever
-uses the tokens of whoever is signed in.
+users; the model only ever uses the tokens of whoever is signed in.
+
+> Notes: these use the standard OAuth2 authorization-code flow. A few providers
+> require PKCE or non-standard token exchanges and may need small tweaks. Only a
+> handful (clock, web search, GitHub, Stripe) have **live AI tools** wired up today;
+> the rest store the connection, ready for tools to be added. Verify each provider's
+> scopes/endpoints when you register its app.
 
 ## How it works (quick map)
 
