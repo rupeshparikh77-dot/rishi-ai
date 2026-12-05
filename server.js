@@ -8,6 +8,19 @@ const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const config = require('./config');
 const db = require('./db');
 const quota = require('./quota');
+const tools = require('./tools');
+const connectors = require('./connectors');
+
+const crypto = require('crypto');
+
+// Fetch the providers a user has connected, and their tokens.
+async function getUserConnections(userId) {
+  const { rows } = await db.query('SELECT provider, access_token FROM connectors WHERE user_id = $1', [userId]);
+  const connected = [];
+  const tokens = {};
+  for (const r of rows) { connected.push(r.provider); tokens[r.provider] = r.access_token; }
+  return { connected, tokens };
+}
 
 const app = express();
 app.set('trust proxy', 1); // required on Render for secure cookies
@@ -195,6 +208,10 @@ app.post('/api/auth/logout', (req, res, next) => {
 app.get('/api/me', async (req, res) => {
   if (!req.user) return res.json({ user: null, googleEnabled: config.google.enabled, stripeEnabled: config.stripe.enabled });
   const summary = await quota.quotaSummary(req.user);
+  const conns = req.user.is_guest ? { connected: [], tokens: {} } : await getUserConnections(req.user.id);
+  const ctx = { user: req.user, connected: conns.connected };
+  // Connector catalog: which providers exist, are configured, and are linked.
+  const connectorList = connectors.list().map((c) => ({ ...c, connected: conns.connected.includes(c.id) }));
   res.json({
     user: {
       id: req.user.id,
@@ -208,9 +225,53 @@ app.get('/api/me', async (req, res) => {
     quota: summary,
     models: config.ai.publicList(req.user.tier),  // branded names + lock state
     defaultModel: config.ai.defaultBrand,
+    plugins: tools.availableFor(ctx),             // tools the model can use right now
+    connectors: connectorList,                    // per-user account links
     googleEnabled: config.google.enabled,
     stripeEnabled: config.stripe.enabled,
   });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Per-user connectors (OAuth) — each user links their OWN account.
+// ─────────────────────────────────────────────────────────────
+app.get('/api/connectors/:provider/connect', requireUser, (req, res) => {
+  if (req.user.is_guest) return res.status(400).send('Sign in with Google before connecting accounts.');
+  const c = connectors.get(req.params.provider);
+  if (!c || !c.available()) return res.status(404).send('Connector not configured.');
+  const state = crypto.randomBytes(16).toString('hex');
+  req.session.connectorState = { state, provider: req.params.provider };
+  const redirectUri = `${config.appUrl}/api/connectors/${req.params.provider}/callback`;
+  res.redirect(connectors.authorizeUrl(req.params.provider, redirectUri, state));
+});
+
+app.get('/api/connectors/:provider/callback', requireUser, async (req, res) => {
+  const c = connectors.get(req.params.provider);
+  const saved = req.session.connectorState;
+  if (!c || !saved || saved.provider !== req.params.provider || saved.state !== req.query.state) {
+    return res.redirect('/?connect=failed');
+  }
+  delete req.session.connectorState;
+  try {
+    const redirectUri = `${config.appUrl}/api/connectors/${req.params.provider}/callback`;
+    const { accessToken, meta } = await c.exchange(req.query.code, redirectUri);
+    await db.query(
+      `INSERT INTO connectors (user_id, provider, access_token, meta) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id, provider) DO UPDATE SET access_token = EXCLUDED.access_token, meta = EXCLUDED.meta, created_at = NOW()`,
+      [req.user.id, req.params.provider, accessToken, meta || {}]
+    );
+    res.redirect('/?connect=ok');
+  } catch (e) {
+    console.error('[connector] exchange failed:', e.message);
+    res.redirect('/?connect=failed');
+  }
+});
+
+app.post('/api/connectors/:provider/disconnect', requireUser, async (req, res, next) => {
+  try {
+    await db.query('DELETE FROM connectors WHERE user_id = $1 AND provider = $2', [req.user.id, req.params.provider]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -252,8 +313,11 @@ app.delete('/api/conversations/:id', requireUser, async (req, res, next) => {
 // body: { conversationId?, message, model?, systemPrompt? }
 // ─────────────────────────────────────────────────────────────
 const BASE_SYSTEM =
-  'You are RishiAI, a helpful AI assistant. When you produce a complete, ' +
-  'self-contained document, web page, or code file (especially HTML or SVG), ' +
+  'You are RishiAI, a helpful AI assistant. You may have tools available ' +
+  '(clock, web search, the user\'s connected GitHub/Stripe). Use them when they ' +
+  'help answer accurately — e.g. search the web for current facts, or use the ' +
+  'clock for the current time — and otherwise just answer directly. When you produce ' +
+  'a complete, self-contained document, web page, or code file (especially HTML or SVG), ' +
   'put it in a single fenced code block with a correct language tag (e.g. ```html) ' +
   'so the interface can render it as a live, previewable artifact. Keep prose outside the code block.';
 
@@ -305,67 +369,70 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
       return res.status(500).json({ error: 'AI is not configured yet (missing AI_API_KEY).' });
     }
 
+    // Which tools this user can use this turn (their own connected accounts).
+    const conns = req.user.is_guest ? { connected: [], tokens: {} } : await getUserConnections(req.user.id);
+    const toolCtx = { user: req.user, connected: conns.connected, tokens: conns.tokens };
+    const requestedTools = Array.isArray(req.body.tools) ? req.body.tools : null; // null = all available
+    const toolSpecs = tools.specsFor(toolCtx, requestedTools);
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders && res.flushHeaders();
     res.write(`event: meta\ndata: ${JSON.stringify({ conversationId })}\n\n`);
 
-    const aiHeaders = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.ai.apiKey}`,
-    };
-    // Anthropic requires this header when the key isn't scoped to a workspace.
+    const aiHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ai.apiKey}` };
     if (config.ai.workspaceId) aiHeaders['anthropic-workspace-id'] = config.ai.workspaceId;
 
-    const requestBody = { model: realModel, messages: apiMessages, stream: true };
-    if (config.ai.reasoningEffort) requestBody.reasoning_effort = config.ai.reasoningEffort;
+    // Tool-use loop: call the model, run any tools it asks for, repeat.
+    const convo = apiMessages.slice();
+    let full = '';
+    let step = 0;
+    const MAX_STEPS = 6;
 
-    const upstream = await fetch(`${config.ai.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: aiHeaders,
-      body: JSON.stringify(requestBody),
-    });
+    while (step++ < MAX_STEPS) {
+      const body = { model: realModel, messages: convo, stream: false };
+      if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
+      if (config.ai.reasoningEffort) body.reasoning_effort = config.ai.reasoningEffort;
 
-    if (!upstream.ok || !upstream.body) {
-      const errText = await upstream.text().catch(() => '');
-      console.error('[ai] upstream error', upstream.status, errText);
-      res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error. Check the API key or model names.' })}\n\n`);
-      return res.end();
+      const r = await fetch(`${config.ai.baseUrl}/chat/completions`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body) });
+      if (!r.ok) {
+        const t = await r.text().catch(() => '');
+        console.error('[ai] upstream error', r.status, t);
+        res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error. Check the API key or model names.' })}\n\n`);
+        return res.end();
+      }
+      const j = await r.json();
+      const msg = j.choices && j.choices[0] && j.choices[0].message;
+      if (!msg) { res.write(`event: error\ndata: ${JSON.stringify({ error: 'Empty response from model.' })}\n\n`); return res.end(); }
+
+      if (msg.reasoning_content) {
+        res.write(`event: reasoning\ndata: ${JSON.stringify({ text: msg.reasoning_content })}\n\n`);
+      }
+
+      if (msg.tool_calls && msg.tool_calls.length) {
+        convo.push(msg);
+        for (const tc of msg.tool_calls) {
+          const toolName = tc.function && tc.function.name;
+          res.write(`event: tool\ndata: ${JSON.stringify({ name: toolName, status: 'running' })}\n\n`);
+          let result;
+          try {
+            const a = JSON.parse((tc.function && tc.function.arguments) || '{}');
+            result = await tools.run(toolName, a, toolCtx);
+          } catch (e) { result = { error: String(e.message || e) }; }
+          res.write(`event: tool\ndata: ${JSON.stringify({ name: toolName, status: 'done' })}\n\n`);
+          convo.push({ role: 'tool', tool_call_id: tc.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
+        }
+        continue; // feed the results back to the model
+      }
+
+      full = msg.content || '';
+      break;
     }
 
-    let full = '';
-    const reader = upstream.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const data = trimmed.slice(5).trim();
-        if (data === '[DONE]') continue;
-        try {
-          const json = JSON.parse(data);
-          const delta = json.choices && json.choices[0] && json.choices[0].delta;
-          if (delta) {
-            // Reasoning/thinking tokens, if the provider streams them.
-            const reasoning = delta.reasoning_content || delta.reasoning;
-            if (reasoning) {
-              res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`);
-            }
-            if (delta.content) {
-              full += delta.content;
-              res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`);
-            }
-          }
-        } catch (_) { /* ignore keep-alive / partial */ }
-      }
+    // "Stream" the final answer to the client in small chunks.
+    for (let i = 0; i < full.length; i += 60) {
+      res.write(`event: delta\ndata: ${JSON.stringify({ text: full.slice(i, i + 60) })}\n\n`);
     }
 
     await db.query('INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)', [

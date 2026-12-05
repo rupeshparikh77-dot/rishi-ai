@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   PRIMARY KEY (user_id, sgt_date)
 );
 
+-- Per-user OAuth connector tokens (their own GitHub, Stripe, etc.).
+CREATE TABLE IF NOT EXISTS connectors (
+  user_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider     TEXT NOT NULL,
+  access_token TEXT NOT NULL,
+  meta         JSONB NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, provider)
+);
+
 -- Session store table used by connect-pg-simple.
 CREATE TABLE IF NOT EXISTS "session" (
   "sid"    VARCHAR NOT NULL COLLATE "default",

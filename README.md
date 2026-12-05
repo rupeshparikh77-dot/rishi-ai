@@ -135,6 +135,28 @@ Done. Subscriptions will now upgrade/downgrade users automatically.
   sign-in. They can't be downgraded from the Admin panel (permanent comps).
 - Both default to the two owner accounts. Edit the env vars to add or remove people.
 
+## Connectors & plugins (tools)
+RishiAI can use tools while answering. Open **Connectors & plugins** in the sidebar.
+
+**Plugins (tools):**
+- **Clock** — current date/time. Always on, no setup.
+- **Web search** — set `TAVILY_API_KEY` (free key from tavily.com) to enable.
+- **GitHub** — searches public repos with no setup; sees the signed-in user's own
+  private repos once they connect GitHub (below).
+- **Stripe** — read-only summary of the signed-in user's *own* connected Stripe account.
+
+**Per-user connectors (each user links their OWN account):**
+- **GitHub:** create an OAuth app at github.com/settings/developers, callback
+  `{APP_URL}/api/connectors/github/callback`; put the client id/secret in
+  `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET`.
+- **Stripe:** enable Stripe Connect, callback
+  `{APP_URL}/api/connectors/stripe/callback`; put the Connect client id (`ca_...`)
+  in `STRIPE_CONNECT_CLIENT_ID` (it reuses your `STRIPE_SECRET_KEY` to exchange).
+
+Tokens are stored per-user in the `connectors` table and are never shared between
+users. A user connects/disconnects from the Connectors panel; the model only ever
+uses the tokens of whoever is signed in.
+
 ## How it works (quick map)
 
 | File | Purpose |

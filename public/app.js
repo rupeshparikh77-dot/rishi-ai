@@ -5,7 +5,27 @@ let currentModel = null;
 let systemPrompt = localStorage.getItem('systemPrompt') || '';
 let abortController = null;
 
+// Connectors (per-user account links) and plugins (tools) state.
+let myConnectors = [];
+let myPlugins = [];
+const pluginLabels = {};
+
 const $ = (id) => document.getElementById(id);
+
+// Enabled tool names to send with each chat (default: all available).
+function getEnabledTools() {
+  const names = myPlugins.map((p) => p.name);
+  let disabled = [];
+  try { disabled = JSON.parse(localStorage.getItem('disabledTools') || '[]'); } catch (_) {}
+  return names.filter((n) => !disabled.includes(n));
+}
+function setToolEnabled(name, on) {
+  let disabled = [];
+  try { disabled = JSON.parse(localStorage.getItem('disabledTools') || '[]'); } catch (_) {}
+  disabled = disabled.filter((n) => n !== name);
+  if (!on) disabled.push(name);
+  localStorage.setItem('disabledTools', JSON.stringify(disabled));
+}
 
 marked.setOptions({
   breaks: true,
@@ -63,6 +83,17 @@ async function boot() {
   $('user-name').textContent = me.name + (me.email ? ` · ${me.email}` : '');
   renderQuota(data.quota);
   if (me.isAdmin) $('btn-admin').classList.remove('hidden');
+
+  myConnectors = data.connectors || [];
+  myPlugins = data.plugins || [];
+  myPlugins.forEach((p) => { pluginLabels[p.name] = p.label; });
+
+  // Feedback after an OAuth connect round-trip.
+  const params = new URLSearchParams(location.search);
+  if (params.get('connect') === 'ok') showBanner('Account connected. ✓');
+  else if (params.get('connect') === 'failed') showBanner('Could not connect that account — please try again.');
+  if (params.has('connect')) history.replaceState({}, '', '/');
+
   await loadConversations();
 }
 
@@ -278,6 +309,7 @@ $('composer').onsubmit = async (e) => {
   wrap.innerHTML =
     '<div class="role">AI</div>' +
     '<div class="body">' +
+      '<div class="tool-activity hidden"></div>' +
       '<div class="reasoning hidden collapsed">' +
         '<button type="button" class="reasoning-head">💭 Thinking<span class="chev">▾</span></button>' +
         '<div class="reasoning-content"></div>' +
@@ -285,6 +317,7 @@ $('composer').onsubmit = async (e) => {
       '<div class="answer"><span class="thinking"><span></span><span></span><span></span></span></div>' +
     '</div>';
   $('messages').appendChild(wrap);
+  const toolActivityEl = wrap.querySelector('.tool-activity');
   const reasoningEl = wrap.querySelector('.reasoning');
   const reasoningContent = wrap.querySelector('.reasoning-content');
   const answerEl = wrap.querySelector('.answer');
@@ -302,7 +335,7 @@ $('composer').onsubmit = async (e) => {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: currentConversationId, message: text, model: currentModel, systemPrompt }),
+      body: JSON.stringify({ conversationId: currentConversationId, message: text, model: currentModel, systemPrompt, tools: getEnabledTools() }),
       signal: abortController.signal,
     });
 
@@ -337,6 +370,14 @@ $('composer').onsubmit = async (e) => {
         const payload = JSON.parse(dataLine);
         if (event === 'meta') {
           currentConversationId = payload.conversationId;
+        } else if (event === 'tool') {
+          toolActivityEl.classList.remove('hidden');
+          const label = pluginLabels[payload.name] || payload.name;
+          let chip = toolActivityEl.querySelector('[data-tool="' + payload.name + '"]');
+          if (!chip) { chip = document.createElement('span'); chip.className = 'tool-chip'; chip.dataset.tool = payload.name; toolActivityEl.appendChild(chip); }
+          chip.textContent = (payload.status === 'done' ? '✓ ' : '⏳ ') + label;
+          chip.classList.toggle('done', payload.status === 'done');
+          scrollDown();
         } else if (event === 'reasoning') {
           reasoningText += payload.text;
           reasoningEl.classList.remove('hidden', 'collapsed'); // show + expand while thinking
@@ -466,6 +507,58 @@ async function loadAdminUsers() {
     host.appendChild(row);
   });
   if (users.length === 0) host.textContent = 'No users yet.';
+}
+
+// ── Connectors & plugins modal ──
+$('btn-connectors').onclick = () => { renderConnectors(); renderPlugins(); $('connectors-modal').classList.remove('hidden'); };
+$('connectors-close').onclick = () => $('connectors-modal').classList.add('hidden');
+
+function renderConnectors() {
+  const host = $('connectors-list');
+  host.innerHTML = '';
+  if (!myConnectors.length) { host.innerHTML = '<p class="sub">No account connectors are configured on this server.</p>'; return; }
+  myConnectors.forEach((c) => {
+    const row = document.createElement('div');
+    row.className = 'conn-row';
+    const status = !c.available ? '<span class="conn-muted">Not set up on server</span>'
+      : c.connected ? '<span class="conn-ok">Connected</span>'
+      : '<span class="conn-muted">Not connected</span>';
+    row.innerHTML = `<div class="conn-info"><b>${escapeHtml(c.label)}</b> ${status}</div>`;
+    const btn = document.createElement('button');
+    btn.className = 'btn ' + (c.connected ? 'btn-ghost' : 'btn-primary');
+    btn.style.fontSize = '13px'; btn.style.padding = '6px 12px';
+    if (me.isGuest) {
+      btn.textContent = 'Sign in first'; btn.disabled = true;
+    } else if (!c.available) {
+      btn.textContent = 'Unavailable'; btn.disabled = true;
+    } else if (c.connected) {
+      btn.textContent = 'Disconnect';
+      btn.onclick = async () => { await fetch(`/api/connectors/${c.id}/disconnect`, { method: 'POST' }); c.connected = false; renderConnectors(); };
+    } else {
+      btn.textContent = 'Connect';
+      btn.onclick = () => { window.location.href = `/api/connectors/${c.id}/connect`; };
+    }
+    row.appendChild(btn);
+    host.appendChild(row);
+  });
+}
+
+function renderPlugins() {
+  const host = $('plugins-list');
+  host.innerHTML = '';
+  if (!myPlugins.length) { host.innerHTML = '<p class="sub">No plugins available.</p>'; return; }
+  const enabled = getEnabledTools();
+  myPlugins.forEach((p) => {
+    const row = document.createElement('label');
+    row.className = 'plugin-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = enabled.includes(p.name);
+    cb.onchange = () => setToolEnabled(p.name, cb.checked);
+    const span = document.createElement('span');
+    span.textContent = p.label;
+    row.appendChild(cb); row.appendChild(span);
+    host.appendChild(row);
+  });
 }
 
 // ── Mobile sidebar ──

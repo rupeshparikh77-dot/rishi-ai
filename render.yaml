@@ -38,6 +38,14 @@ services:
         value: claude-opus-5-5
       - key: RISHIAI_MAX_MODEL
         value: claude-fable-5-2
+      - key: TAVILY_API_KEY
+        sync: false   # optional: enables the web-search tool
+      - key: GITHUB_OAUTH_CLIENT_ID
+        sync: false   # optional: enables the per-user GitHub connector
+      - key: GITHUB_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: STRIPE_CONNECT_CLIENT_ID
+        sync: false   # optional: enables the per-user Stripe connector
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

@@ -33,6 +33,7 @@
         <div class="plan-badge" id="plan-badge">Free</div>
         <div class="quota" id="quota"></div>
         <button id="btn-upgrade" class="btn btn-upgrade">Upgrade</button>
+        <button id="btn-connectors" class="btn btn-ghost" style="font-size:13px;padding:8px;">Connectors &amp; plugins</button>
         <button id="btn-admin" class="btn btn-ghost hidden" style="font-size:13px;padding:8px;">Admin</button>
         <div class="user-row">
           <span id="user-name" class="user-name"></span>
@@ -124,6 +125,21 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="btn-portal">Manage subscription</button>
         <button class="btn btn-ghost" id="upgrade-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connectors & plugins modal -->
+  <div id="connectors-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Connectors &amp; plugins</h3>
+      <p class="sub">Connect your own accounts — the AI uses them on your behalf. Your tokens are private to you.</p>
+      <div id="connectors-list" class="conn-list"></div>
+      <h4 style="margin:18px 0 4px;">Plugins</h4>
+      <p class="sub">Turn the AI's tools on or off.</p>
+      <div id="plugins-list" class="plugins-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="connectors-close">Close</button>
       </div>
     </div>
   </div>
