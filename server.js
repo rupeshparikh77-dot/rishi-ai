@@ -384,55 +384,92 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     const aiHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ai.apiKey}` };
     if (config.ai.workspaceId) aiHeaders['anthropic-workspace-id'] = config.ai.workspaceId;
 
-    // Tool-use loop: call the model, run any tools it asks for, repeat.
+    // Tool-use loop. Each model call STREAMS (headers return instantly, so we
+    // never hit Node's 5-min headers timeout) and we forward tokens live.
     const convo = apiMessages.slice();
     let full = '';
     let step = 0;
     const MAX_STEPS = 6;
 
     while (step++ < MAX_STEPS) {
-      const body = { model: realModel, messages: convo, stream: false };
+      const body = { model: realModel, messages: convo, stream: true };
       if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
       if (config.ai.reasoningEffort) body.reasoning_effort = config.ai.reasoningEffort;
 
-      const r = await fetch(`${config.ai.baseUrl}/chat/completions`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body) });
-      if (!r.ok) {
-        const t = await r.text().catch(() => '');
-        console.error('[ai] upstream error', r.status, t);
-        res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error. Check the API key or model names.' })}\n\n`);
+      // Safety net so a stalled upstream can never hang the request.
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 120000);
+      let r;
+      try {
+        r = await fetch(`${config.ai.baseUrl}/chat/completions`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body), signal: ac.signal });
+      } catch (e) {
+        clearTimeout(timer);
+        console.error('[ai] fetch failed', e && e.message);
+        res.write(`event: error\ndata: ${JSON.stringify({ error: 'The AI service did not respond in time. Please try again.' })}\n\n`);
         return res.end();
       }
-      const j = await r.json();
-      const msg = j.choices && j.choices[0] && j.choices[0].message;
-      if (!msg) { res.write(`event: error\ndata: ${JSON.stringify({ error: 'Empty response from model.' })}\n\n`); return res.end(); }
-
-      if (msg.reasoning_content) {
-        res.write(`event: reasoning\ndata: ${JSON.stringify({ text: msg.reasoning_content })}\n\n`);
+      if (!r.ok || !r.body) {
+        clearTimeout(timer);
+        const t = await r.text().catch(() => '');
+        console.error('[ai] upstream error', r.status, t);
+        res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error (' + r.status + '). Check the API key or model names.' })}\n\n`);
+        return res.end();
       }
 
-      if (msg.tool_calls && msg.tool_calls.length) {
-        convo.push(msg);
-        for (const tc of msg.tool_calls) {
-          const toolName = tc.function && tc.function.name;
-          res.write(`event: tool\ndata: ${JSON.stringify({ name: toolName, status: 'running' })}\n\n`);
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let stepContent = '';
+      const toolAcc = {};
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith('data:')) continue;
+          const data = t.slice(5).trim();
+          if (data === '[DONE]') continue;
+          let json; try { json = JSON.parse(data); } catch (_) { continue; }
+          const choice = json.choices && json.choices[0];
+          if (!choice) continue;
+          const delta = choice.delta || {};
+          const reasoning = delta.reasoning_content || delta.reasoning;
+          if (reasoning) res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`);
+          if (delta.content) {
+            stepContent += delta.content; full += delta.content;
+            res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`);
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const i = tc.index != null ? tc.index : 0;
+              if (!toolAcc[i]) toolAcc[i] = { id: tc.id || ('call_' + i), name: '', arguments: '' };
+              if (tc.id) toolAcc[i].id = tc.id;
+              if (tc.function && tc.function.name) toolAcc[i].name += tc.function.name;
+              if (tc.function && tc.function.arguments) toolAcc[i].arguments += tc.function.arguments;
+            }
+          }
+        }
+      }
+      clearTimeout(timer);
+
+      const calls = Object.values(toolAcc);
+      if (calls.length) {
+        convo.push({ role: 'assistant', content: stepContent || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
+        for (const c of calls) {
+          res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'running' })}\n\n`);
           let result;
-          try {
-            const a = JSON.parse((tc.function && tc.function.arguments) || '{}');
-            result = await tools.run(toolName, a, toolCtx);
-          } catch (e) { result = { error: String(e.message || e) }; }
-          res.write(`event: tool\ndata: ${JSON.stringify({ name: toolName, status: 'done' })}\n\n`);
-          convo.push({ role: 'tool', tool_call_id: tc.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
+          try { result = await tools.run(c.name, JSON.parse(c.arguments || '{}'), toolCtx); }
+          catch (e) { result = { error: String(e.message || e) }; }
+          res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'done' })}\n\n`);
+          convo.push({ role: 'tool', tool_call_id: c.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
         }
         continue; // feed the results back to the model
       }
-
-      full = msg.content || '';
-      break;
-    }
-
-    // "Stream" the final answer to the client in small chunks.
-    for (let i = 0; i < full.length; i += 60) {
-      res.write(`event: delta\ndata: ${JSON.stringify({ text: full.slice(i, i + 60) })}\n\n`);
+      break; // no tool calls → final answer is done
     }
 
     await db.query('INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)', [
