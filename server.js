@@ -425,6 +425,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
       let stepContent = '';
       const toolAcc = {};
       let firstLogged = false;
+      let finishReason = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -441,6 +442,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
           if (!firstLogged) { firstLogged = true; console.log('[ai] first chunk', Date.now() - t0, 'ms', JSON.stringify(json).slice(0, 300)); }
           const choice = json.choices && json.choices[0];
           if (!choice) continue;
+          if (choice.finish_reason) finishReason = choice.finish_reason;
           const delta = choice.delta || {};
           const reasoning = delta.reasoning_content || delta.reasoning;
           if (reasoning) res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`);
@@ -460,6 +462,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
         }
       }
       clearTimeout(timer);
+      console.log('[ai] step', step, 'finish', finishReason, 'contentLen', stepContent.length, 'toolCalls', Object.keys(toolAcc).length);
 
       const calls = Object.values(toolAcc);
       if (calls.length) {
