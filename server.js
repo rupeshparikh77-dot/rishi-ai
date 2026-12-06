@@ -381,104 +381,18 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     res.flushHeaders && res.flushHeaders();
     res.write(`event: meta\ndata: ${JSON.stringify({ conversationId })}\n\n`);
 
-    const aiHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ai.apiKey}` };
-    if (config.ai.workspaceId) aiHeaders['anthropic-workspace-id'] = config.ai.workspaceId;
-
-    // Tool-use loop. Each model call STREAMS (headers return instantly, so we
-    // never hit Node's 5-min headers timeout) and we forward tokens live.
-    const convo = apiMessages.slice();
-    let full = '';
-    let step = 0;
-    const MAX_STEPS = 6;
-
-    while (step++ < MAX_STEPS) {
-      const body = { model: realModel, messages: convo, stream: true, max_tokens: 8192 };
-      if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
-      if (config.ai.reasoningEffort) body.reasoning_effort = config.ai.reasoningEffort;
-
-      // Safety net so a stalled upstream can never hang the request.
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 90000);
-      const t0 = Date.now();
-      console.log('[ai] request', JSON.stringify({ model: realModel, tools: toolSpecs.length, reasoning: config.ai.reasoningEffort || null }));
-      let r;
-      try {
-        r = await fetch(`${config.ai.baseUrl}/chat/completions`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body), signal: ac.signal });
-      } catch (e) {
-        clearTimeout(timer);
-        console.error('[ai] fetch failed', e && e.message);
-        res.write(`event: error\ndata: ${JSON.stringify({ error: 'The AI service did not respond in time. Please try again.' })}\n\n`);
-        return res.end();
-      }
-      console.log('[ai] status', r.status, 'in', Date.now() - t0, 'ms');
-      if (!r.ok || !r.body) {
-        clearTimeout(timer);
-        const t = await r.text().catch(() => '');
-        console.error('[ai] upstream error', r.status, t);
-        res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error (' + r.status + '). Check the API key or model names.' })}\n\n`);
-        return res.end();
-      }
-
-      const reader = r.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let stepContent = '';
-      const toolAcc = {};
-      let firstLogged = false;
-      let finishReason = null;
-      let stepReasoningLen = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop();
-        for (const line of lines) {
-          const t = line.trim();
-          if (!t.startsWith('data:')) continue;
-          const data = t.slice(5).trim();
-          if (data === '[DONE]') continue;
-          let json; try { json = JSON.parse(data); } catch (_) { continue; }
-          if (!firstLogged) { firstLogged = true; console.log('[ai] first chunk', Date.now() - t0, 'ms', JSON.stringify(json).slice(0, 300)); }
-          const choice = json.choices && json.choices[0];
-          if (!choice) continue;
-          if (choice.finish_reason) finishReason = choice.finish_reason;
-          const delta = choice.delta || {};
-          const reasoning = delta.reasoning_content || delta.reasoning;
-          if (reasoning) { stepReasoningLen += reasoning.length; res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`); }
-          if (delta.content) {
-            stepContent += delta.content; full += delta.content;
-            res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`);
-          }
-          if (Array.isArray(delta.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const i = tc.index != null ? tc.index : 0;
-              if (!toolAcc[i]) toolAcc[i] = { id: tc.id || ('call_' + i), name: '', arguments: '' };
-              if (tc.id) toolAcc[i].id = tc.id;
-              if (tc.function && tc.function.name) toolAcc[i].name += tc.function.name;
-              if (tc.function && tc.function.arguments) toolAcc[i].arguments += tc.function.arguments;
-            }
-          }
-        }
-      }
-      clearTimeout(timer);
-      console.log('[ai] step', step, 'finish', finishReason, 'contentLen', stepContent.length, 'reasoningLen', stepReasoningLen, 'toolCalls', Object.keys(toolAcc).length);
-
-      const calls = Object.values(toolAcc);
-      if (calls.length) {
-        convo.push({ role: 'assistant', content: stepContent || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
-        for (const c of calls) {
-          res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'running' })}\n\n`);
-          let result;
-          try { result = await tools.run(c.name, JSON.parse(c.arguments || '{}'), toolCtx); }
-          catch (e) { result = { error: String(e.message || e) }; }
-          res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'done' })}\n\n`);
-          convo.push({ role: 'tool', tool_call_id: c.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
-        }
-        continue; // feed the results back to the model
-      }
-      break; // no tool calls → final answer is done
+    // Anthropic → native Messages API (streams real thinking). Others → OpenAI-compatible.
+    const streamer = /anthropic\.com/i.test(config.ai.baseUrl) ? streamNative : streamCompat;
+    let full;
+    try {
+      full = await streamer({
+        realModel, apiMessages, toolSpecs, toolCtx, res,
+        baseUrl: config.ai.baseUrl, apiKey: config.ai.apiKey,
+        reasoning: config.ai.reasoningEffort, workspaceId: config.ai.workspaceId,
+      });
+    } catch (e) {
+      if (e && e.message === 'STREAM_ENDED') return; // error already streamed + ended
+      throw e;
     }
 
     await db.query('INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)', [
@@ -495,6 +409,154 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     res.end();
   }
 });
+
+// OpenAI-compatible streaming tool loop (for non-Anthropic providers).
+async function streamCompat(p) {
+  const { realModel, apiMessages, toolSpecs, toolCtx, res, baseUrl, apiKey, reasoning, workspaceId } = p;
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` };
+  if (workspaceId) headers['anthropic-workspace-id'] = workspaceId;
+  const convo = apiMessages.slice();
+  let full = '';
+  let step = 0;
+  const MAX_STEPS = 6;
+  while (step++ < MAX_STEPS) {
+    const body = { model: realModel, messages: convo, stream: true, max_tokens: 8192 };
+    if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
+    if (reasoning) body.reasoning_effort = reasoning;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 90000);
+    let r;
+    try { r = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal }); }
+    catch (e) { clearTimeout(timer); res.write(`event: error\ndata: ${JSON.stringify({ error: 'The AI service did not respond in time. Please try again.' })}\n\n`); res.end(); throw new Error('STREAM_ENDED'); }
+    if (!r.ok || !r.body) { clearTimeout(timer); const t = await r.text().catch(() => ''); console.error('[ai] compat error', r.status, t.slice(0, 300)); res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error (' + r.status + ').' })}\n\n`); res.end(); throw new Error('STREAM_ENDED'); }
+    const reader = r.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let stepContent = ''; const toolAcc = {};
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n'); buffer = lines.pop();
+      for (const line of lines) {
+        const t = line.trim(); if (!t.startsWith('data:')) continue;
+        const data = t.slice(5).trim(); if (data === '[DONE]') continue;
+        let json; try { json = JSON.parse(data); } catch (_) { continue; }
+        const choice = json.choices && json.choices[0]; if (!choice) continue;
+        const delta = choice.delta || {};
+        const rtext = delta.reasoning_content || delta.reasoning;
+        if (rtext) res.write(`event: reasoning\ndata: ${JSON.stringify({ text: rtext })}\n\n`);
+        if (delta.content) { stepContent += delta.content; full += delta.content; res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`); }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const i = tc.index != null ? tc.index : 0;
+            if (!toolAcc[i]) toolAcc[i] = { id: tc.id || ('call_' + i), name: '', arguments: '' };
+            if (tc.id) toolAcc[i].id = tc.id;
+            if (tc.function && tc.function.name) toolAcc[i].name += tc.function.name;
+            if (tc.function && tc.function.arguments) toolAcc[i].arguments += tc.function.arguments;
+          }
+        }
+      }
+    }
+    clearTimeout(timer);
+    const calls = Object.values(toolAcc);
+    if (calls.length) {
+      convo.push({ role: 'assistant', content: stepContent || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
+      for (const c of calls) {
+        res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'running' })}\n\n`);
+        let result; try { result = await tools.run(c.name, JSON.parse(c.arguments || '{}'), toolCtx); } catch (e) { result = { error: String(e.message || e) }; }
+        res.write(`event: tool\ndata: ${JSON.stringify({ name: c.name, status: 'done' })}\n\n`);
+        convo.push({ role: 'tool', tool_call_id: c.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
+      }
+      continue;
+    }
+    break;
+  }
+  return full;
+}
+
+// Anthropic native Messages API streaming tool loop — streams real thinking.
+async function streamNative(p) {
+  const { realModel, apiMessages, toolSpecs, toolCtx, res, baseUrl, apiKey, reasoning, workspaceId } = p;
+  const headers = { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' };
+  if (workspaceId) headers['anthropic-workspace-id'] = workspaceId;
+  const url = `${baseUrl.replace(/\/v1\/?$/, '')}/v1/messages`;
+  const systemText = apiMessages[0] && apiMessages[0].role === 'system' ? apiMessages[0].content : '';
+  const convo = apiMessages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content }));
+  const nativeTools = toolSpecs.map((s) => ({ name: s.function.name, description: s.function.description, input_schema: s.function.parameters || { type: 'object', properties: {} } }));
+  const budgetMap = { low: 1024, medium: 4000, high: 10000 };
+  const thinkingOn = Boolean(reasoning);
+  const budget = budgetMap[reasoning] || 4000;
+  // Thinking is capped at `budget`; keep generous room on top for the answer.
+  const maxTokens = thinkingOn ? budget + 8192 : 8192;
+  let full = '';
+  let step = 0;
+  const MAX_STEPS = 6;
+  while (step++ < MAX_STEPS) {
+    const body = { model: realModel, max_tokens: maxTokens, system: systemText, messages: convo, stream: true };
+    if (nativeTools.length) { body.tools = nativeTools; body.tool_choice = { type: 'auto' }; }
+    if (thinkingOn) body.thinking = { type: 'enabled', budget_tokens: budget };
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 90000);
+    console.log('[ai-native] request', JSON.stringify({ model: realModel, tools: nativeTools.length, thinking: thinkingOn }));
+    let r;
+    try { r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal }); }
+    catch (e) { clearTimeout(timer); console.error('[ai-native] fetch failed', e && e.message); res.write(`event: error\ndata: ${JSON.stringify({ error: 'The AI service did not respond in time. Please try again.' })}\n\n`); res.end(); throw new Error('STREAM_ENDED'); }
+    if (!r.ok || !r.body) { clearTimeout(timer); const t = await r.text().catch(() => ''); console.error('[ai-native] error', r.status, t.slice(0, 400)); res.write(`event: error\ndata: ${JSON.stringify({ error: 'AI service error (' + r.status + ').' })}\n\n`); res.end(); throw new Error('STREAM_ENDED'); }
+    const reader = r.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+    const blocks = {}; let stopReason = null;
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n'); buffer = lines.pop();
+      for (const line of lines) {
+        const t = line.trim(); if (!t.startsWith('data:')) continue;
+        const data = t.slice(5).trim(); if (!data) continue;
+        let json; try { json = JSON.parse(data); } catch (_) { continue; }
+        const type = json.type;
+        if (type === 'content_block_start') {
+          const cb = json.content_block || {};
+          blocks[json.index] = cb.type === 'thinking' ? { type: 'thinking', thinking: '', signature: '' }
+            : cb.type === 'text' ? { type: 'text', text: '' }
+            : cb.type === 'tool_use' ? { type: 'tool_use', id: cb.id, name: cb.name, inputJson: '' }
+            : { type: cb.type };
+        } else if (type === 'content_block_delta') {
+          const d = json.delta || {}; const b = blocks[json.index] || {};
+          if (d.type === 'thinking_delta') { b.thinking = (b.thinking || '') + d.thinking; res.write(`event: reasoning\ndata: ${JSON.stringify({ text: d.thinking })}\n\n`); }
+          else if (d.type === 'signature_delta') { b.signature = d.signature; }
+          else if (d.type === 'text_delta') { b.text = (b.text || '') + d.text; full += d.text; res.write(`event: delta\ndata: ${JSON.stringify({ text: d.text })}\n\n`); }
+          else if (d.type === 'input_json_delta') { b.inputJson = (b.inputJson || '') + d.partial_json; }
+        } else if (type === 'message_delta') {
+          if (json.delta && json.delta.stop_reason) stopReason = json.delta.stop_reason;
+        } else if (type === 'error') {
+          clearTimeout(timer); console.error('[ai-native] stream error', JSON.stringify(json.error || {}));
+          res.write(`event: error\ndata: ${JSON.stringify({ error: (json.error && json.error.message) || 'AI error.' })}\n\n`); res.end(); throw new Error('STREAM_ENDED');
+        }
+      }
+    }
+    clearTimeout(timer);
+    const ordered = Object.keys(blocks).map(Number).sort((a, b) => a - b).map((i) => blocks[i]);
+    const toolUses = ordered.filter((b) => b.type === 'tool_use');
+    console.log('[ai-native] step', step, 'stop', stopReason, 'textLen', full.length, 'thinking', ordered.some((b) => b.type === 'thinking'), 'tools', toolUses.length);
+    if (stopReason === 'tool_use' && toolUses.length) {
+      const assistantContent = ordered.map((b) => {
+        if (b.type === 'thinking') return { type: 'thinking', thinking: b.thinking, signature: b.signature };
+        if (b.type === 'text') return { type: 'text', text: b.text };
+        if (b.type === 'tool_use') { let input = {}; try { input = JSON.parse(b.inputJson || '{}'); } catch (_) {} return { type: 'tool_use', id: b.id, name: b.name, input }; }
+        return null;
+      }).filter(Boolean);
+      convo.push({ role: 'assistant', content: assistantContent });
+      const toolResults = [];
+      for (const tu of toolUses) {
+        res.write(`event: tool\ndata: ${JSON.stringify({ name: tu.name, status: 'running' })}\n\n`);
+        let input = {}; try { input = JSON.parse(tu.inputJson || '{}'); } catch (_) {}
+        let result; try { result = await tools.run(tu.name, input, toolCtx); } catch (e) { result = { error: String(e.message || e) }; }
+        res.write(`event: tool\ndata: ${JSON.stringify({ name: tu.name, status: 'done' })}\n\n`);
+        toolResults.push({ type: 'tool_result', tool_use_id: tu.id, content: typeof result === 'string' ? result : JSON.stringify(result) });
+      }
+      convo.push({ role: 'user', content: toolResults });
+      continue;
+    }
+    break;
+  }
+  return full;
+}
 
 // ─────────────────────────────────────────────────────────────
 // Admin — manage users' plans (admins only)
