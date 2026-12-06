@@ -480,18 +480,15 @@ async function streamNative(p) {
   const systemText = apiMessages[0] && apiMessages[0].role === 'system' ? apiMessages[0].content : '';
   const convo = apiMessages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content }));
   const nativeTools = toolSpecs.map((s) => ({ name: s.function.name, description: s.function.description, input_schema: s.function.parameters || { type: 'object', properties: {} } }));
-  const budgetMap = { low: 1024, medium: 4000, high: 10000 };
   const thinkingOn = Boolean(reasoning);
-  const budget = budgetMap[reasoning] || 4000;
-  // Thinking is capped at `budget`; keep generous room on top for the answer.
-  const maxTokens = thinkingOn ? budget + 8192 : 8192;
+  const maxTokens = 16000; // generous room for adaptive thinking + the answer
   let full = '';
   let step = 0;
   const MAX_STEPS = 6;
   while (step++ < MAX_STEPS) {
     const body = { model: realModel, max_tokens: maxTokens, system: systemText, messages: convo, stream: true };
     if (nativeTools.length) { body.tools = nativeTools; body.tool_choice = { type: 'auto' }; }
-    if (thinkingOn) body.thinking = { type: 'enabled', budget_tokens: budget };
+    if (thinkingOn) { body.thinking = { type: 'adaptive' }; body.output_config = { effort: reasoning }; }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 90000);
     console.log('[ai-native] request', JSON.stringify({ model: realModel, tools: nativeTools.length, thinking: thinkingOn }));
