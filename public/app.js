@@ -245,17 +245,56 @@ function openArtifact(id) {
   try { hljs.highlightElement(codeHost); } catch (_) {}
 
   if (a.kind === 'web') {
+    a.errors = []; // fresh error capture each time it runs
     const hasDoc = /<!doctype|<html[\s>]/i.test(a.code);
-    $('artifact-frame').srcdoc = hasDoc ? a.code
-      : `<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif">${a.code}</body>`;
+    const page = hasDoc ? a.code : `<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif">${a.code}</body>`;
+    $('artifact-frame').srcdoc = injectErrorCapture(page);
     $('tab-preview').style.display = '';
+    $('artifact-test').style.display = '';
     setArtifactTab('preview');
   } else {
     $('tab-preview').style.display = 'none';
+    $('artifact-test').style.display = 'none';
     setArtifactTab('code');
   }
   closeSidebar();
 }
+
+// Wrap artifact HTML so it reports runtime/console errors back to the app.
+function injectErrorCapture(html) {
+  const script =
+    '<' + 'script>(function(){function s(t,m){try{parent.postMessage({__rishiArtifact:1,t:t,m:String(m)},"*");}catch(e){}}' +
+    'window.addEventListener("error",function(e){s("error",(e.message||"")+(e.filename?(" @ "+e.filename+":"+e.lineno):""));});' +
+    'window.addEventListener("unhandledrejection",function(e){s("error","Unhandled rejection: "+((e.reason&&e.reason.message)||e.reason));});' +
+    'var _e=console.error;console.error=function(){s("console",[].join.call(arguments," "));_e.apply(console,arguments);};})();<' + '/script>';
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, script + '</body>');
+  if (/<\/html>/i.test(html)) return html.replace(/<\/html>/i, script + '</html>');
+  return html + script;
+}
+
+// Collect errors the running artifact reports.
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (!d || !d.__rishiArtifact) return;
+  const id = $('artifact-panel').dataset.id;
+  if (!id || !artifacts[id]) return;
+  artifacts[id].errors = artifacts[id].errors || [];
+  if (artifacts[id].errors.length < 30) artifacts[id].errors.push((d.t === 'console' ? 'console.error: ' : '') + d.m);
+});
+
+// "Test & fix": send the run result (errors or all-clear) back to the AI.
+$('artifact-test').onclick = () => {
+  const id = $('artifact-panel').dataset.id;
+  const a = artifacts[id];
+  if (!a) return;
+  const errs = a.errors || [];
+  const msg = errs.length
+    ? `Test the page you generated ("${a.title}"). Running it in the browser produced these runtime/console errors:\n\n${errs.slice(0, 15).join('\n')}\n\nPlease fix the code and return the corrected, complete HTML in one code block.`
+    : `I ran the page you generated ("${a.title}") in the browser and it threw no runtime or console errors. Please review the code for bugs or improvements and return an updated complete HTML if anything needs changing.`;
+  input.value = msg;
+  input.dispatchEvent(new Event('input'));
+  $('composer').requestSubmit();
+};
 
 function setArtifactTab(tab) {
   $('artifact-frame').classList.toggle('hidden', tab !== 'preview');
