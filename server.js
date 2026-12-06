@@ -392,13 +392,15 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     const MAX_STEPS = 6;
 
     while (step++ < MAX_STEPS) {
-      const body = { model: realModel, messages: convo, stream: true };
+      const body = { model: realModel, messages: convo, stream: true, max_tokens: 2048 };
       if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
       if (config.ai.reasoningEffort) body.reasoning_effort = config.ai.reasoningEffort;
 
       // Safety net so a stalled upstream can never hang the request.
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 120000);
+      const timer = setTimeout(() => ac.abort(), 90000);
+      const t0 = Date.now();
+      console.log('[ai] request', JSON.stringify({ model: realModel, tools: toolSpecs.length, reasoning: config.ai.reasoningEffort || null }));
       let r;
       try {
         r = await fetch(`${config.ai.baseUrl}/chat/completions`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body), signal: ac.signal });
@@ -408,6 +410,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
         res.write(`event: error\ndata: ${JSON.stringify({ error: 'The AI service did not respond in time. Please try again.' })}\n\n`);
         return res.end();
       }
+      console.log('[ai] status', r.status, 'in', Date.now() - t0, 'ms');
       if (!r.ok || !r.body) {
         clearTimeout(timer);
         const t = await r.text().catch(() => '');
@@ -421,6 +424,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
       let buffer = '';
       let stepContent = '';
       const toolAcc = {};
+      let firstLogged = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -434,6 +438,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
           const data = t.slice(5).trim();
           if (data === '[DONE]') continue;
           let json; try { json = JSON.parse(data); } catch (_) { continue; }
+          if (!firstLogged) { firstLogged = true; console.log('[ai] first chunk', Date.now() - t0, 'ms', JSON.stringify(json).slice(0, 300)); }
           const choice = json.choices && json.choices[0];
           if (!choice) continue;
           const delta = choice.delta || {};
