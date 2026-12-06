@@ -392,7 +392,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
     const MAX_STEPS = 6;
 
     while (step++ < MAX_STEPS) {
-      const body = { model: realModel, messages: convo, stream: true, max_tokens: 2048 };
+      const body = { model: realModel, messages: convo, stream: true, max_tokens: 8192 };
       if (toolSpecs.length) { body.tools = toolSpecs; body.tool_choice = 'auto'; }
       if (config.ai.reasoningEffort) body.reasoning_effort = config.ai.reasoningEffort;
 
@@ -426,6 +426,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
       const toolAcc = {};
       let firstLogged = false;
       let finishReason = null;
+      let stepReasoningLen = 0;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -445,7 +446,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
           if (choice.finish_reason) finishReason = choice.finish_reason;
           const delta = choice.delta || {};
           const reasoning = delta.reasoning_content || delta.reasoning;
-          if (reasoning) res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`);
+          if (reasoning) { stepReasoningLen += reasoning.length; res.write(`event: reasoning\ndata: ${JSON.stringify({ text: reasoning })}\n\n`); }
           if (delta.content) {
             stepContent += delta.content; full += delta.content;
             res.write(`event: delta\ndata: ${JSON.stringify({ text: delta.content })}\n\n`);
@@ -462,7 +463,7 @@ app.post('/api/chat', requireUser, async (req, res, next) => {
         }
       }
       clearTimeout(timer);
-      console.log('[ai] step', step, 'finish', finishReason, 'contentLen', stepContent.length, 'toolCalls', Object.keys(toolAcc).length);
+      console.log('[ai] step', step, 'finish', finishReason, 'contentLen', stepContent.length, 'reasoningLen', stepReasoningLen, 'toolCalls', Object.keys(toolAcc).length);
 
       const calls = Object.values(toolAcc);
       if (calls.length) {
